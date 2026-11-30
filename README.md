@@ -5,6 +5,7 @@ Mailqivo is a local Codex plugin for drafting personalized email campaigns, revi
 - [Product design](guide/product-design.md)
 - [Browser user guide](https://wentongcloud.github.io/mailqivo/guide/index.html)
 - [Sample workspace](demo/README.md)
+- [Email open tracking and code example](guide/tracking.md#generate-a-signed-pixel)
 - [Unsubscribe demo and self-hosting](guide/unsubscribe.md)
 - [Website](https://docsintel.com)
 

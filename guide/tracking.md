@@ -41,6 +41,33 @@ TRACKING_SHARED_SECRET=your-at-least-32-byte-secret
 2. When a recipient opens the email and loads images, `index.php` verifies the HMAC-SHA256 signature, records `(tracking_id, ts, ip, ua)` in SQLite, and always returns a 43-byte transparent 1×1 GIF (`200 OK`, `Cache-Control: no-store`).
 3. Every 60 seconds, Mailqivo's background scheduler calls `GET {TRACKING_PUBLIC_URL}?events=1&after={cursor}` with `Authorization: Bearer {TRACKING_SHARED_SECRET}` and commits the open events and feed cursor together in local PostgreSQL. Each collector database has its own feed identifier. Classification uses the event time and the same machine-open rules as `/t/o/:tracking_id.gif`.
 
+## Generate a signed pixel
+
+This Node.js example generates the same token as the [Mailqivo sender](../apps/server/src/mail/tracking.ts). Run it on the sending server. Set `TRACKING_SHARED_SECRET` in the environment to the same secret as the [PHP collector](../ops/public-tracking/index.php). Replace the example domain with your own HTTPS domain. In a campaign, pass the recipient message’s stored `tracking_id` so the worker can attribute the event.
+
+```js
+import { createHmac } from "node:crypto";
+
+function openPixelHtml(trackingId, endpoint, secret) {
+  if (!secret || Buffer.byteLength(secret, "utf8") < 32) {
+    throw new Error("Set TRACKING_SHARED_SECRET to at least 32 bytes");
+  }
+  const url = new URL(endpoint);
+  if (url.protocol !== "https:") throw new Error("Use a public HTTPS endpoint");
+  const payload = Buffer.from(JSON.stringify({ v: 1, id: trackingId })).toString("base64url");
+  const signature = createHmac("sha256", secret).update(payload).digest("base64url");
+  url.searchParams.set("t", payload + "." + signature);
+  const src = url.href.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+  return '<img src="' + src + '" width="1" height="1" alt="">';
+}
+
+console.log(openPixelHtml(
+  "00000000-0000-4000-8000-000000000001",
+  "https://tracking.example.org/tracking/index.php",
+  process.env.TRACKING_SHARED_SECRET
+));
+```
+
 ## Verify delivery and reporting
 
 Use a dedicated campaign and a recipient mailbox you control. Enable open tracking and send through the normal campaign flow. Inspect the received HTML for one signed pixel URL on your HTTPS host. With tracking disabled, the HTML must contain no Mailqivo pixel. Previewing a draft must not load a tracking URL.
