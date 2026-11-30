@@ -14,6 +14,7 @@ export type RenderContext = {
   ai_content?: Record<string, string>;
   tracking_id: string;
   public_base_url?: string;
+  open_pixel_url?: string;
   unsubscribe_url: string;
 };
 

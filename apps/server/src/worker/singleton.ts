@@ -4,7 +4,8 @@ import type { Db } from "../db/client.ts";
 /** advisory lock 键（任意固定的 bigint）。 */
 export const SINGLETON_LOCKS = {
   scheduler: 7_310_001,
-  inboundPoll: 7_310_002
+  inboundPoll: 7_310_002,
+  trackingSync: 7_310_003
 } as const;
 
 /**

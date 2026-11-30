@@ -1,12 +1,12 @@
 import type { FastifyPluginAsync } from "fastify";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import type { Db } from "../../db/client.ts";
 import { isUuid } from "../../lib/uuid.ts";
 import { campaignLinks, contacts, messages, trackingEvents } from "../../db/schema.ts";
 import { getMachineOpenPatterns } from "../settings/service.ts";
 
 type MessageRow = typeof messages.$inferSelect;
-const TRANSPARENT_GIF = Buffer.concat([Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64"), Buffer.from("\n")]);
+const TRANSPARENT_GIF = Buffer.from("R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==", "base64");
 
 export function isSuspectedOpen(message: Pick<MessageRow, "sent_at">, userAgent: string, patterns: (string | RegExp)[], now = new Date()) {
   if (message.sent_at && now.getTime() - message.sent_at.getTime() < 10_000) return true;
@@ -19,8 +19,9 @@ export function isSuspectedOpen(message: Pick<MessageRow, "sent_at">, userAgent:
 /** 只在确有连续软退计数时才写 contacts，避免每次打开 / 点击都更新联系人行。 */
 async function clearSoftBounceStreak(db: Db, contactId: string | null, now: Date) {
   if (!contactId) return;
-  await db.update(contacts).set({ soft_bounce_streak: 0, updated_at: now })
-    .where(and(eq(contacts.id, contactId), gt(contacts.soft_bounce_streak, 0)));
+  await db.update(contacts).set({ soft_bounce_streak: 0, updated_at: sql`greatest(${contacts.updated_at}, now())` })
+    .where(and(eq(contacts.id, contactId), gt(contacts.soft_bounce_streak, 0),
+      or(isNull(contacts.last_bounce_at), lte(contacts.last_bounce_at, now))));
 }
 
 export async function recordOpen(db: Db, message: MessageRow, input: { ip?: string; userAgent: string; now?: Date }) {
@@ -32,7 +33,7 @@ export async function recordOpen(db: Db, message: MessageRow, input: { ip?: stri
       message_id: message.id, type: "open", ts: now, ip: input.ip, ua: input.userAgent, suspected_machine: suspected
     });
     await trx.update(messages).set({
-      first_opened_at: sql`coalesce(${messages.first_opened_at}, ${now})`,
+      first_opened_at: sql`least(${messages.first_opened_at}, ${now})`,
       open_count: sql`${messages.open_count} + 1`,
       open_suspect: sql`case when ${messages.open_count} = 0 then ${suspected} else ${messages.open_suspect} and ${suspected} end`
     }).where(eq(messages.id, message.id));

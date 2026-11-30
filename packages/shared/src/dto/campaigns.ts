@@ -156,7 +156,12 @@ export type CampaignTestSendResult = {
 
 /** 规格 §6.2 第 1 条：创建活动前置条件。只返回缺项，不返回任何配置值或密钥。 */
 export type CampaignPrerequisiteItem = "channel" | "unsubscribe";
-export type CampaignPrerequisites = { ready: boolean; missing: CampaignPrerequisiteItem[] };
+export type CampaignPrerequisites = {
+  ready: boolean;
+  missing: CampaignPrerequisiteItem[];
+  open_tracking_configured: boolean;
+  click_tracking_configured: boolean;
+};
 
 export { CAMPAIGN_STATUS_LABEL, campaignStatusLabel } from "../i18n/labels.ts";
 

@@ -7,10 +7,11 @@ import { decryptConfig, encryptConfig } from "../../lib/crypto.ts";
 import { Errors } from "../../lib/errors.ts";
 import type { MailChannel } from "../../mail/channel.ts";
 import type { UnsubscribeConfig } from "../../mail/unsubscribe.ts";
+import type { TrackingConfig } from "../../mail/tracking.ts";
 import { SmtpChannel } from "../../mail/smtp-channel.ts";
 
 type Row = typeof channels.$inferSelect;
-export type ChannelRuntimeConfig = Pick<Config, "APP_ENCRYPTION_KEY" | "MAIL_ID_DOMAIN"> & UnsubscribeConfig;
+export type ChannelRuntimeConfig = Pick<Config, "APP_ENCRYPTION_KEY" | "MAIL_ID_DOMAIN"> & UnsubscribeConfig & TrackingConfig;
 
 export function channelFromRow(row: Row, config: ChannelConfig): ChannelDto {
   const { pass: _smtpPass, ...smtp } = config.smtp;

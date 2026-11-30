@@ -64,8 +64,9 @@ export function renderPipeline(input: RenderPipelineInput): RenderPipelineResult
     ? rewriteLinks(substituted, baseUrl, input.context.tracking_id, context.unsubscribe_url)
     : { output: substituted, links: [] };
   let withPixel = linked.output;
-  if (baseUrl && input.track_opens) {
-    withPixel = insertBeforeBodyEnd(withPixel, `<img src="${baseUrl}/t/o/${input.context.tracking_id}.gif" width="1" height="1" alt="" style="display:none">`);
+  const pixelUrl = input.context.open_pixel_url;
+  if (pixelUrl && input.track_opens) {
+    withPixel = insertBeforeBodyEnd(withPixel, `<img src="${escapeHtml(pixelUrl)}" width="1" height="1" alt="" style="width:1px;height:1px;border:0;opacity:0;overflow:hidden;">`);
   }
   const html = juice(withPixel);
   if (Buffer.byteLength(html, "utf8") > 500 * 1024) warnings.push("HTML 超过 500KB，正式发送会失败");

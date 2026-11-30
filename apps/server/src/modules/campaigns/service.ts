@@ -21,6 +21,7 @@ import type { Db } from "../../db/client.ts";
 import { campaignLinks, campaignSendTargets, campaigns, channelDailyUsage, channels, confirmTokens, contacts, messages } from "../../db/schema.ts";
 import { consumeConfirmToken, issueConfirmToken } from "../../lib/confirm-token.ts";
 import { AppError, Errors } from "../../lib/errors.ts";
+import { isOpenTrackingConfigured, type TrackingConfig } from "../../mail/tracking.ts";
 import { assertUnsubscribeConfigured, type UnsubscribeConfig } from "../../mail/unsubscribe.ts";
 import type { PageParams } from "../../lib/pagination.ts";
 import { toPage } from "../../lib/pagination.ts";
@@ -161,7 +162,7 @@ async function clean(db: Db, config: Pick<Config, "ASSET_DIR">, body: CampaignBo
  * 规格 §6.2 第 1–2 条：创建活动前置条件。至少有一个发送通道，且退订配置完整。
  * 只返回缺项，不返回配置值。Web 新建页读取；REST 与 MCP 创建草稿前经 assertCampaignPrerequisites 执行同一检查。
  */
-export async function getCampaignPrerequisites(db: Db, config: UnsubscribeConfig): Promise<CampaignPrerequisites> {
+export async function getCampaignPrerequisites(db: Db, config: UnsubscribeConfig & TrackingConfig): Promise<CampaignPrerequisites> {
   const missing: CampaignPrerequisiteItem[] = [];
   const [channel] = await db.select({ id: channels.id }).from(channels).limit(1);
   if (!channel) missing.push("channel");
@@ -170,15 +171,20 @@ export async function getCampaignPrerequisites(db: Db, config: UnsubscribeConfig
   } catch {
     missing.push("unsubscribe");
   }
-  return { ready: missing.length === 0, missing };
+  return {
+    ready: missing.length === 0,
+    missing,
+    open_tracking_configured: isOpenTrackingConfigured(config),
+    click_tracking_configured: Boolean(config.MAIL_PUBLIC_BASE_URL)
+  };
 }
 
-async function assertCampaignPrerequisites(db: Db, config: UnsubscribeConfig) {
+async function assertCampaignPrerequisites(db: Db, config: UnsubscribeConfig & TrackingConfig) {
   const result = await getCampaignPrerequisites(db, config);
   if (!result.ready) throw Errors.validation("创建活动前须先配置发送通道与退订地址", { missing: result.missing });
 }
 
-type CampaignWriteConfig = Pick<Config, "ASSET_DIR"> & UnsubscribeConfig;
+type CampaignWriteConfig = Pick<Config, "ASSET_DIR"> & UnsubscribeConfig & TrackingConfig;
 
 export async function createCampaign(db: Db, body: CampaignBody, config: CampaignWriteConfig) {
   await assertCampaignPrerequisites(db, config);

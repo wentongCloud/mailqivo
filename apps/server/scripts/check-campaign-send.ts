@@ -16,12 +16,14 @@
  * 10. 暂停与完成交错、恢复与取消交错：落后的请求返回 INVALID_STATE。
  * 11. 已发邮件的 tracking_id：退订 GET、POST、One-Click 行为不变。
  */
+import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, inArray, like, ne, sql } from "drizzle-orm";
+import { simpleParser } from "mailparser";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { SESSION_COOKIE_NAME } from "@mailqivo/shared";
 import { buildApp } from "../src/app.ts";
@@ -30,6 +32,8 @@ import { createDb } from "../src/db/client.ts";
 import { MIGRATIONS_DIR, runMigrations } from "../src/db/migrate.ts";
 import { assets, campaignSendTargets, campaigns, channelDailyUsage, confirmTokens, contacts, contactTags, messages, tags } from "../src/db/schema.ts";
 import { pauseCampaign, resumeCampaign } from "../src/modules/campaigns/service.ts";
+import { claimQueuedMessages, processClaimedMessage } from "../src/worker/send-worker.ts";
+import { syncTrackingEvents } from "../src/worker/tracking-sync.ts";
 import { runSchedulerOnce } from "../src/worker/scheduler.ts";
 import { dayInTimezone } from "../src/lib/timezone.ts";
 import { ensureDatabase, startEmbeddedPg } from "./lib/embedded-pg.ts";
@@ -65,10 +69,11 @@ function migrationsUpTo(tag: string, dir: string): string {
 
 /** 进程内 SMTP 替身：只声明 AUTH PLAIN，不声明 STARTTLS；mode 控制认证结果，data 统计交接次数。 */
 function startFakeSmtp(port: number) {
-  const state = { mode: "accept" as "accept" | "reject_auth", data: 0 };
+  const state = { mode: "accept" as "accept" | "reject_auth", data: 0, deliveries: [] as string[] };
   const server = net.createServer((socket) => {
     let buffer = "";
     let inData = false;
+    let mimeLines: string[] = [];
     socket.write("220 fake ESMTP\r\n");
     socket.on("data", (chunk) => {
       buffer += chunk.toString("utf8");
@@ -77,7 +82,14 @@ function startFakeSmtp(port: number) {
         const line = buffer.slice(0, index);
         buffer = buffer.slice(index + 2);
         if (inData) {
-          if (line === ".") { inData = false; socket.write("250 queued\r\n"); }
+          if (line === ".") {
+            state.deliveries.push(mimeLines.join("\r\n"));
+            mimeLines = [];
+            inData = false;
+            socket.write("250 queued\r\n");
+          } else {
+            mimeLines.push(line.replace(/^\.\./, "."));
+          }
           continue;
         }
         const command = line.slice(0, 4).toUpperCase();
@@ -225,6 +237,70 @@ try {
     const targetCount = async (id: string) => (await db.select({ n: sql<number>`count(*)::int` }).from(campaignSendTargets).where(eq(campaignSendTargets.campaign_id, id)))[0]!.n;
     const messageEmails = async (id: string) => (await db.select({ email: messages.email, status: messages.status, skip: messages.skip_reason }).from(messages)
       .where(and(eq(messages.campaign_id, id), eq(messages.is_test, false)))).sort((a, b) => a.email.localeCompare(b.email));
+
+    // 公网打开追踪：读取本机 SMTP 替身实际收到的 MIME；事件源仅在进程内响应。
+    {
+      const endpoint = "https://pixel.example.test/tracking/index.php";
+      const secret = randomBytes(32).toString("hex");
+      const runtime = { ...base, TRACKING_PUBLIC_URL: endpoint, TRACKING_SHARED_SECRET: secret };
+      const tracking = await session(runtime);
+      try {
+        const [contact] = await db.insert(contacts).values({ email: "reader@example.test", source: "manual" }).returning();
+        const campaignId = await create("open-pixel", { channel_id: goodChannelId, track_opens: true });
+        const route = `/api/campaigns/${campaignId}`;
+        const preview = await tracking.api("POST", `${route}/preview`, { contact_ids: [contact!.id] });
+        assert.equal(preview.statusCode, 200);
+        assert.match(preview.json()[0].html, /Hello/);
+        assert.doesNotMatch(preview.json()[0].html, /<img\b/i);
+        const start = smtp.state.deliveries.length;
+        const trial = await tracking.api("POST", `${route}/test-send`, { emails: ["trial@example.test"] });
+        assert.equal(trial.json().items[0].ok, true, trial.body);
+        await db.update(campaigns).set({ status: "sending" }).where(eq(campaigns.id, campaignId));
+        await db.insert(messages).values({ campaign_id: campaignId, contact_id: contact!.id, email: contact!.email, status: "queued" });
+        const [claimed] = await claimQueuedMessages(db, 1);
+        assert.equal(claimed?.campaign_id, campaignId);
+        await processClaimedMessage(db, claimed!, runtime);
+        const rows = await db.select().from(messages).where(eq(messages.campaign_id, campaignId));
+        const captured = smtp.state.deliveries.slice(start);
+        assert.equal(captured.length, 2);
+        const events: { seq: number; id: string; ts: string; ua: string }[] = [];
+        for (const raw of captured) {
+          const mail = await simpleParser(raw);
+          const recipient = Array.isArray(mail.to) ? mail.to[0] : mail.to;
+          const row = rows.find((m) => m.email === recipient?.value[0]?.address);
+          assert.ok(row && row.status === "sent" && row.sent_at && typeof mail.html === "string");
+          const pixels = [...mail.html.matchAll(/<img\b[^>]*?\bsrc="([^"]+)"[^>]*>/gi)];
+          assert.equal(pixels.length, 1);
+          const pixel = new URL(pixels[0]![1]!);
+          assert.equal(pixel.origin + pixel.pathname, endpoint);
+          const [payload, signature] = pixel.searchParams.get("t")!.split(".");
+          assert.equal(signature, createHmac("sha256", secret).update(payload!).digest("base64url"));
+          assert.deepEqual(JSON.parse(Buffer.from(payload!, "base64url").toString()), { v: 1, id: row.tracking_id });
+          events.push({ seq: events.length + 1, id: row.tracking_id, ts: new Date(row.sent_at.getTime() + 60_000).toISOString(), ua: "Test mail reader" });
+        }
+        const cursors: number[] = [];
+        const feed: typeof fetch = async (input, init) => {
+          const url = new URL(String(input));
+          assert.equal(url.origin + url.pathname, endpoint);
+          assert.equal(url.searchParams.get("events"), "1");
+          assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${secret}`);
+          const after = Number(url.searchParams.get("after"));
+          cursors.push(after);
+          return Response.json({ events: events.filter((event) => event.seq > after) });
+        };
+        await syncTrackingEvents(db, runtime, feed);
+        await syncTrackingEvents(db, runtime, feed);
+        assert.deepEqual(cursors, [0, 2]);
+        const updated = await db.select().from(messages).where(eq(messages.campaign_id, campaignId));
+        assert.equal(updated.find((m) => m.is_test)?.open_count, 0);
+        assert.equal(updated.find((m) => !m.is_test)?.open_count, 1);
+        const stats = (await tracking.api("GET", `${route}/stats`)).json();
+        assert.deepEqual([stats.total, stats.opened, stats.open_rate], [1, 1, 1]);
+        check("公网像素：预览无像素、SMTP 实寄签名与收件人匹配、统计排除试发、重复同步不重复计数", true);
+      } finally {
+        await tracking.app.close();
+      }
+    }
 
     // 3. 模板导入诊断
     {

@@ -13,7 +13,7 @@ import { canonicalIndustry, CampaignBody, type CampaignDto, type ContactDto, typ
 import { createDraftSaver } from "@/lib/campaign-draft-save";
 import { industryOptions } from "@/lib/gics";
 import { useLocalizedLabels } from "@/hooks/use-app-locale";
-import { useCampaign, useCreateCampaign, useUpdateCampaign } from "@/lib/api/campaigns";
+import { useCampaign, useCampaignPrerequisites, useCreateCampaign, useUpdateCampaign } from "@/lib/api/campaigns";
 import { useChannels } from "@/lib/api/channels";
 import { countActiveContacts, useContacts } from "@/lib/api/contacts";
 import { signatureApi } from "@/lib/api/content";
@@ -449,6 +449,7 @@ export function CampaignEditor({ id }: { id?: string }) {
 
 function BasicInfoStep({ form }: { form: Form }) {
   const t = useTranslations("CampaignEditor");
+  const prerequisites = useCampaignPrerequisites();
   const { data: channels = [] } = useChannels();
   const { data: signatures = [] } = signatureApi.useList();
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -593,6 +594,11 @@ function BasicInfoStep({ form }: { form: Form }) {
                 <div>
                   <FormLabel>{t("trackOpens")}</FormLabel>
                   <p className="text-muted-foreground text-xs">{t("trackOpensHint")}</p>
+                  {prerequisites.data && !prerequisites.data.open_tracking_configured && (
+                    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                      {t("trackOpensUnconfigured")}
+                    </p>
+                  )}
                 </div>
                 <FormControl>
                   <Switch checked={field.value} onCheckedChange={field.onChange} />
@@ -608,6 +614,11 @@ function BasicInfoStep({ form }: { form: Form }) {
                 <div>
                   <FormLabel>{t("trackClicks")}</FormLabel>
                   <p className="text-muted-foreground text-xs">{t("trackClicksHint")}</p>
+                  {prerequisites.data && !prerequisites.data.click_tracking_configured && (
+                    <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                      {t("trackClicksUnconfigured")}
+                    </p>
+                  )}
                 </div>
                 <FormControl>
                   <Switch checked={field.value} onCheckedChange={field.onChange} />

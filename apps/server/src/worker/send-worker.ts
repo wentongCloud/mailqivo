@@ -19,7 +19,7 @@ import { DbRateLimiter } from "./db-rate-limiter.ts";
 import { startClaimLoop } from "./claim-loop.ts";
 
 export type MessageRow = typeof messages.$inferSelect;
-type Runtime = Pick<Config, "APP_ENCRYPTION_KEY" | "MAIL_ID_DOMAIN" | "MAIL_PUBLIC_BASE_URL" | "UNSUBSCRIBE_PUBLIC_URL" | "UNSUBSCRIBE_SHARED_SECRET" | "APP_TIMEZONE" | "SEND_WORKER_CONCURRENCY" | "ASSET_DIR">;
+type Runtime = Pick<Config, "APP_ENCRYPTION_KEY" | "MAIL_ID_DOMAIN" | "MAIL_PUBLIC_BASE_URL" | "TRACKING_PUBLIC_URL" | "TRACKING_SHARED_SECRET" | "UNSUBSCRIBE_PUBLIC_URL" | "UNSUBSCRIBE_SHARED_SECRET" | "APP_TIMEZONE" | "SEND_WORKER_CONCURRENCY" | "ASSET_DIR">;
 type ChannelRow = typeof channels.$inferSelect;
 type ContactRow = typeof contacts.$inferSelect;
 type MailerFactory = (db: Db, channelId: string, runtime: Runtime, row?: ChannelRow) => Promise<MailChannel>;

@@ -5,6 +5,7 @@ import { campaigns, signatures } from "../../db/schema.ts";
 import { Errors } from "../../lib/errors.ts";
 import { renderPipeline, type RenderPipelineResult } from "../../render/pipeline.ts";
 import type { RenderContact } from "../../render/template.ts";
+import { openPixelUrl } from "../../mail/tracking.ts";
 import { unsubscribeUrl } from "../../mail/unsubscribe.ts";
 import { getSettings } from "../settings/service.ts";
 import type { ChannelRuntimeConfig } from "../channels/service.ts";
@@ -46,6 +47,7 @@ export async function renderCampaign(
 ): Promise<RenderPipelineResult & { unsubscribeUrl: string }> {
   const { settings, signature } = preloaded ?? await loadRenderAssets(db, row);
   const url = input.preview ? "#unsubscribe-preview" : unsubscribeUrl(runtime, input.trackingId);
+  const pixelUrl = input.preview ? undefined : openPixelUrl(runtime, input.trackingId);
   const rendered = renderPipeline({
     html: row.html,
     signature_html: signature?.html,
@@ -57,7 +59,8 @@ export async function renderCampaign(
       ai_content: input.aiContent,
       tracking_id: input.trackingId,
       unsubscribe_url: url,
-      public_base_url: runtime.MAIL_PUBLIC_BASE_URL
+      public_base_url: runtime.MAIL_PUBLIC_BASE_URL,
+      open_pixel_url: pixelUrl
     },
     track_opens: row.track_opens,
     track_clicks: row.track_clicks

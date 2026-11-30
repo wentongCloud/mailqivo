@@ -27,6 +27,9 @@ export const ConfigSchema = z
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     PUBLIC_BASE_URL: httpUrl,
     MAIL_PUBLIC_BASE_URL: publicHttpsUrl.transform((value) => value.replace(/\/+$/, "")).optional(),
+    TRACKING_PUBLIC_URL: publicHttpsUrl.optional(),
+    TRACKING_SHARED_SECRET: z.string().refine((value) => Buffer.byteLength(value, "utf8") >= 32,
+      "密钥至少 32 字节").optional(),
     UNSUBSCRIBE_PUBLIC_URL: publicHttpsUrl.optional(),
     UNSUBSCRIBE_SHARED_SECRET: z.string().refine((value) => Buffer.byteLength(value, "utf8") >= 32,
       "密钥至少 32 字节").optional(),
@@ -80,6 +83,13 @@ export const ConfigSchema = z
         code: "custom",
         path: ["LLM_MODEL"],
         message: "设置了 LLM_API_KEY 时必填"
+      });
+    }
+    if (Boolean(cfg.TRACKING_PUBLIC_URL) !== Boolean(cfg.TRACKING_SHARED_SECRET)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [cfg.TRACKING_PUBLIC_URL ? "TRACKING_SHARED_SECRET" : "TRACKING_PUBLIC_URL"],
+        message: "TRACKING_PUBLIC_URL 与 TRACKING_SHARED_SECRET 必须成对配置"
       });
     }
   });
